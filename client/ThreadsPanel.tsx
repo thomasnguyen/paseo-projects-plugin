@@ -14,6 +14,7 @@ import { Pressable, Text, View } from "react-native";
 import { KEY, THREAD_LABEL, type ThreadGroup, roleOf, threadGroup } from "../shared/project";
 import { makeCoordinator, relativeTime } from "./actions";
 import { ContextTab } from "./ContextTab";
+import { ThreadStatusIcon } from "./ThreadStatusIcon";
 
 export interface ThreadsPanelParams {
   coordinatorId?: string;
@@ -48,22 +49,6 @@ export function groupOf(agent: PluginAgentSnapshot): ThreadGroup {
     resolvedAt: agent.metadata[KEY.resolvedAt],
   });
 }
-
-function groupColor(theme: PluginTheme, group: ThreadGroup): string {
-  return {
-    waiting: theme.colors.statusWarning,
-    working: theme.colors.accent,
-    idle: theme.colors.foregroundMuted,
-    resolved: theme.colors.statusSuccess,
-  }[group];
-}
-
-const GROUP_ICON: Record<ThreadGroup, string> = {
-  waiting: "CircleAlert",
-  working: "LoaderCircle",
-  idle: "CircleDashed",
-  resolved: "CircleCheck",
-};
 
 export function ThreadsPanel(props: PluginWorkspacePanelProps<ThreadsPanelParams>) {
   const { theme, layout, workspaceId, params, tab } = props;
@@ -372,7 +357,7 @@ function ThreadRow(props: { theme: PluginTheme; pad: number; agentRef: AgentRef;
       }}
     >
       <View style={{ paddingTop: 2 }}>
-        <Icon name={GROUP_ICON[row.group]} size={16} color={groupColor(theme, row.group)} />
+        <ThreadStatusIcon group={row.group} />
       </View>
       <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
@@ -438,7 +423,7 @@ function ThreadView(props: { theme: PluginTheme; workspaceId: string; threadId: 
         <Pressable accessibilityRole="button" accessibilityLabel="Back to threads" onPress={props.onBack} style={button}>
           <Icon name="ArrowLeft" size={16} color={theme.colors.foreground} />
         </Pressable>
-        <Icon name={GROUP_ICON[thread.group]} size={14} color={groupColor(theme, thread.group)} />
+        <ThreadStatusIcon group={thread.group} />
         <Text numberOfLines={1} style={{ flex: 1, color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
           {thread.title ?? "Untitled thread"}
         </Text>
