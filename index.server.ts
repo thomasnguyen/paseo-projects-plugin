@@ -2,7 +2,7 @@ import { execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
 import { coordinatorPrompt, reportMessage, threadPrompt } from "./server/prompts";
 import { coordinatorTools, latestReply, threadSummary } from "./server/threads";
 import { logError } from "./server/log";
-import { KEY, changedFilesRpc, roleOf } from "./shared/project";
+import { KEY, changedFilesRpc, detectQuestion, roleOf } from "./shared/project";
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
@@ -46,15 +46,23 @@ export default function contribute(server: PluginServerContext) {
     return undefined;
   });
 
-  // When a thread ends a turn: store its one-line summary and report its reply to the coordinator.
+  // When a thread ends a turn: store its one-line summary and any question it asks the user, and
+  // report its reply to the coordinator. A canceled turn only drops the earlier question.
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
-    if (agent.metadata[KEY.role] !== "thread" || outcome.kind === "canceled") return;
+    if (agent.metadata[KEY.role] !== "thread") return;
+    if (outcome.kind === "canceled") {
+      if (agent.metadata[KEY.question] != null) {
+        await paseo.agents.ref(agent.id).setMetadata({ [KEY.question]: null }).catch((error) => logError("could not clear question", agent.id, error));
+      }
+      return;
+    }
     const coordinatorId = str(agent.metadata[KEY.coordinatorId]);
     try {
       const text = outcome.kind === "completed" ? await latestReply(paseo, agent.id, turnId) : "";
       const summary = outcome.kind === "completed" ? threadSummary(text) : `Failed: ${outcome.error.message}`;
       await paseo.agents.ref(agent.id).setMetadata({
         [KEY.summary]: summary || null,
+        [KEY.question]: outcome.kind === "completed" ? detectQuestion(text) : null,
         [KEY.reportedAt]: new Date().toISOString(),
         [KEY.resolvedAt]: null,
       });

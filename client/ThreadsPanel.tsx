@@ -47,6 +47,7 @@ export function groupOf(agent: PluginAgentSnapshot): ThreadGroup {
     backgroundWorkCount: agent.backgroundWork?.count ?? 0,
     lastActivityAt: agent.lastActivityAt,
     resolvedAt: agent.metadata[KEY.resolvedAt],
+    question: agent.metadata[KEY.question],
   });
 }
 
@@ -245,7 +246,7 @@ function ThreadList(props: {
     where: (a) => {
       if (a.labels[THREAD_LABEL] !== coordinatorId) return false;
       if (!needle) return true;
-      const haystack = `${a.title ?? ""} ${str(a.metadata[KEY.summary]) ?? ""} ${str(a.metadata[KEY.task]) ?? ""}`;
+      const haystack = `${a.title ?? ""} ${str(a.metadata[KEY.summary]) ?? ""} ${str(a.metadata[KEY.question]) ?? ""} ${str(a.metadata[KEY.task]) ?? ""}`;
       return haystack.toLowerCase().includes(needle);
     },
     orderBy: ["lastActivityAt", "desc"],
@@ -329,14 +330,19 @@ function ThreadList(props: {
 
 function ThreadRow(props: { theme: PluginTheme; pad: number; agentRef: AgentRef; onOpen(threadId: string): void }) {
   const { theme, pad } = props;
-  const row = useAgent(props.agentRef, (a) => ({
-    title: a.title,
-    summary: str(a.metadata[KEY.summary]) ?? str(a.metadata[KEY.task]),
-    group: groupOf(a),
-    unread: a.requiresAttention && a.attentionReason === "finished",
-    lastActivityAt: a.lastActivityAt,
-    status: a.status,
-  }));
+  const row = useAgent(props.agentRef, (a) => {
+    const group = groupOf(a);
+    // A thread waiting on a question shows the question itself, like Claude Projects.
+    const question = group === "waiting" ? str(a.metadata[KEY.question]) : null;
+    return {
+      title: a.title,
+      summary: question ?? str(a.metadata[KEY.summary]) ?? str(a.metadata[KEY.task]),
+      group,
+      unread: a.requiresAttention && a.attentionReason === "finished",
+      lastActivityAt: a.lastActivityAt,
+      status: a.status,
+    };
+  });
   const [hover, setHover] = useState(false);
   if (!row) return null;
   return (
