@@ -10,6 +10,7 @@ import { z } from "zod";
 import { KEY, THREAD_LABEL, roleOf } from "./shared/project";
 import { PANEL_ID, makeCoordinator, openThreadsPanel } from "./client/actions";
 import { ThreadsPanel, groupOf } from "./client/ThreadsPanel";
+import { registerThreadReportCards } from "./client/ThreadReportCard";
 
 /** On a coordinator's composer: "Threads" with how many are waiting on you. Opens the panel. */
 function ThreadsPill({ workspaceId, agentId }: PluginComposerPillItemProps) {
@@ -96,6 +97,9 @@ export default function contribute(client: PluginClientContext) {
   if (client.addComposerPillItem) {
     cleanups.push(client.addComposerPillItem({ id: "threads", title: "Threads", Component: ThreadsPill }));
   }
+
+  // Thread reports in the coordinator chat: a compact card instead of the raw message bubble.
+  cleanups.push(registerThreadReportCards(client));
 
   return () => {
     for (const cleanup of cleanups.reverse()) cleanup();
