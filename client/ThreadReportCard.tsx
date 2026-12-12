@@ -9,63 +9,31 @@ import { Icon, Markdown } from "@getpaseo/plugin/client/ui";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { z } from "zod";
-import { summarize } from "../shared/project";
+import { type Report, parseReport, stripMarkdown } from "../shared/report";
 
 // A thread's report reaches the coordinator as an `agent_message` tool call whose text starts with
-// the header written by reportMessage() in server/prompts.ts. This file only changes how that item
-// is drawn in the chat; the coordinator model still receives the full text.
+// the header written by formatReport() in shared/report.ts. This file only changes how that item
+// is drawn in the chat; the coordinator model still receives the full text. The card's state
+// ("asks you" or not) comes from the header, which the server derived from the full reply with the
+// same detectQuestion() the Threads panel uses. The card never re-detects.
 
 const KIND = "thread-report";
-const VERSION = 1;
-
-const HEADER = /^\[Thread update\] "(.*)" \(thread_id ([^)\s]+)\) (finished a turn|failed)\.[ \t]*(?:\r?\n|$)/;
-const QUESTION_LINE = /^\s*(?:(?:[-*+>]|\d+\.)\s+)?[*_]*question for you:/im;
+const VERSION = 2;
 
 const reportSchema = z.object({
   threadId: z.string(),
   title: z.string(),
   state: z.enum(["finished", "failed", "asks"]),
+  question: z.string().nullable(),
   headline: z.string(),
   details: z.string(),
-});
-type Report = z.infer<typeof reportSchema>;
-
-/** Splits a report into its header fields, a one-line headline and the rest of the body. */
-export function parseReport(text: string, senderTitle?: string): Report | null {
-  const head = HEADER.exec(text);
-  if (!head) return null;
-  const [, title, threadId, verb] = head;
-  const body = text.slice(head[0].length).replace(/^\s*\n/, "").trimEnd();
-  const lines = body.split("\n");
-  const first = lines.findIndex((line) => line.trim().length > 0);
-  const headline = first >= 0 ? summarize(lines[first], 160) : "";
-  const details = first >= 0 ? lines.slice(first + 1).join("\n").trim() : "";
-  const state: Report["state"] = verb === "failed" ? "failed" : QUESTION_LINE.test(body) ? "asks" : "finished";
-  return {
-    threadId,
-    title: title || senderTitle || "Thread",
-    state,
-    headline: headline || (state === "failed" ? "Failed" : "(no reply text)"),
-    details,
-  };
-}
+}) satisfies z.ZodType<Report>;
 
 const STATE_LABEL: Record<Report["state"], string> = { finished: "finished", failed: "failed", asks: "asks you" };
 const STATE_ICON: Record<Report["state"], string> = { finished: "CircleCheck", failed: "CircleX", asks: "CircleAlert" };
 
 function stateColor(theme: PluginTheme, state: Report["state"]): string {
   return { finished: theme.colors.statusSuccess, failed: theme.colors.statusDanger, asks: theme.colors.statusWarning }[state];
-}
-
-/** Plain-text fallback for apps without the Markdown component. */
-function stripMarkdown(text: string): string {
-  return text
-    .replace(/^\s*(`{3,}|~{3,}).*$/gm, "")
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/(\*\*|__)(.*?)\1/g, "$2")
-    .replace(/(^|[^*\w])[*_]([^*_\n]+)[*_](?=[^*\w]|$)/g, "$1$2")
-    .replace(/^\s*#{1,6}\s+/gm, "");
 }
 
 function OpenThreadLink(props: { theme: PluginTheme; workspaceId: string; threadId: string }) {
@@ -91,6 +59,9 @@ function ThreadReportCard({ theme, agentId, item }: PluginTimelineItemProps<Repo
   const [hover, setHover] = useState(false);
   const workspaceId = useAgent(agentId, (agent) => agent.workspaceId);
   const color = stateColor(theme, report.state);
+  // A title can hold line breaks; the header row is one line.
+  const title = report.title.replace(/\s+/g, " ").trim();
+  const question = report.state === "asks" && report.question && report.question !== report.headline ? report.question : null;
   const indent = 14 + 8;
 
   return (
@@ -106,7 +77,7 @@ function ThreadReportCard({ theme, agentId, item }: PluginTimelineItemProps<Repo
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded }}
-        accessibilityLabel={`${report.title}, ${STATE_LABEL[report.state]}: ${report.headline}. ${expanded ? "Collapse" : "Expand"} report`}
+        accessibilityLabel={`${title}, ${STATE_LABEL[report.state]}: ${report.headline}${question ? ` ${question}` : ""}. ${expanded ? "Collapse" : "Expand"} report`}
         onPress={() => setExpanded((value) => !value)}
         onHoverIn={() => setHover(true)}
         onHoverOut={() => setHover(false)}
@@ -115,18 +86,26 @@ function ThreadReportCard({ theme, agentId, item }: PluginTimelineItemProps<Repo
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <Icon name={STATE_ICON[report.state]} size={14} color={color} />
           <Text numberOfLines={1} style={{ flexShrink: 1, color: theme.colors.foreground, fontSize: 13, fontWeight: "600" }}>
-            {report.title}
+            {title}
           </Text>
           <Text style={{ color, fontSize: 12 }}>{STATE_LABEL[report.state]}</Text>
           <View style={{ flex: 1 }} />
           <Icon name={expanded ? "ChevronUp" : "ChevronDown"} size={14} color={theme.colors.foregroundMuted} />
         </View>
         <Text
-          numberOfLines={expanded ? undefined : 2}
+          numberOfLines={expanded ? undefined : 1}
           style={{ marginLeft: indent, color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 19 }}
         >
           {report.headline}
         </Text>
+        {question ? (
+          <Text
+            numberOfLines={expanded ? undefined : 1}
+            style={{ marginLeft: indent, color: theme.colors.foreground, fontSize: 13, lineHeight: 19 }}
+          >
+            {question}
+          </Text>
+        ) : null}
       </Pressable>
       {expanded ? (
         <View

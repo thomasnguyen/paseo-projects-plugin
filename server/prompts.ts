@@ -1,4 +1,5 @@
 import { QUESTION_MARKER } from "../shared/project";
+import { QUESTION_PREFIX, formatReport } from "../shared/report";
 
 export function coordinatorPrompt(name: string | null, instructions: string | null): string {
   return [
@@ -13,7 +14,7 @@ export function coordinatorPrompt(name: string | null, instructions: string | nu
     "- resolve_thread: mark a thread done when the user is satisfied, or reopen it.",
     "",
     "When a thread finishes a turn, its reply arrives here as a message from that thread. Summarize what matters for the user in a sentence or two, and only message the thread again if there is real follow-up work. Do not start threads for quick questions you can answer directly.",
-    `A thread that ends its reply with a "${QUESTION_MARKER}" line is waiting on the user, and the Threads panel shows it under "Waiting on you". Put that question to the user, and pass their answer on with message_thread. Answer it yourself only when the user has already settled it in this conversation.`,
+    `A thread update whose first line ends in "finished a turn and asks you." is waiting on the user, and the Threads panel shows it under "Waiting on you". The line under it, starting with "${QUESTION_PREFIX.trim()}", is the question. Put that question to the user, and pass their answer on with message_thread. Answer it yourself only when the user has already settled it in this conversation.`,
     "When the user asks about a thread, call list_threads or read_thread instead of guessing.",
     instructions ? `\nProject instructions from the user:\n${instructions}` : "",
   ].join("\n");
@@ -29,17 +30,15 @@ export function threadPrompt(name: string | null, title: string | null, instruct
   ].join("\n");
 }
 
+/** A thread's report to its coordinator. See shared/report.ts for the format. */
 export function reportMessage(input: {
   title: string | null;
   threadId: string;
   outcome: "completed" | "failed";
   text: string;
   error?: string;
+  /** detectQuestion(text), when the caller already has it. */
+  question?: string | null;
 }): string {
-  const head = `[Thread update] "${input.title ?? input.threadId}" (thread_id ${input.threadId}) ${
-    input.outcome === "completed" ? "finished a turn" : "failed"
-  }.`;
-  const body = input.outcome === "failed" ? `Error: ${input.error ?? "unknown"}` : input.text.trim() || "(no reply text)";
-  const max = 6000;
-  return `${head}\n\n${body.length > max ? `${body.slice(0, max)}\n…(truncated; call read_thread for the rest)` : body}`;
+  return formatReport(input);
 }
