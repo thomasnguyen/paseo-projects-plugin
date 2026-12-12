@@ -60,12 +60,14 @@ function describe(agent: Awaited<ReturnType<typeof listThreads>>[number]) {
     backgroundWorkCount: 0,
     lastActivityAt: agent.updatedAt,
     resolvedAt: metadata[KEY.resolvedAt],
+    question: metadata[KEY.question],
   });
+  const question = group === "waiting" ? str(metadata[KEY.question]) : null;
   return {
     thread_id: agent.id,
     title: agent.title,
     state: { waiting: "waiting on user", working: "working", idle: "idle", resolved: "resolved" }[group],
-    summary: str(metadata[KEY.summary]),
+    summary: question ? `Asks: ${question}` : str(metadata[KEY.summary]),
     last_activity: agent.updatedAt,
   };
 }
