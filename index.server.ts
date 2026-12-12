@@ -60,9 +60,12 @@ export default function contribute(server: PluginServerContext) {
     try {
       const text = outcome.kind === "completed" ? await latestReply(paseo, agent.id, turnId) : "";
       const summary = outcome.kind === "completed" ? threadSummary(text) : `Failed: ${outcome.error.message}`;
+      // Detected once, on the full reply: the panel stores it and the report header carries it, so
+      // the Threads panel and the coordinator's card always agree.
+      const question = outcome.kind === "completed" ? detectQuestion(text) : null;
       await paseo.agents.ref(agent.id).setMetadata({
         [KEY.summary]: summary || null,
-        [KEY.question]: outcome.kind === "completed" ? detectQuestion(text) : null,
+        [KEY.question]: question,
         [KEY.reportedAt]: new Date().toISOString(),
         [KEY.resolvedAt]: null,
       });
@@ -74,6 +77,7 @@ export default function contribute(server: PluginServerContext) {
           outcome: outcome.kind,
           text,
           error: outcome.kind === "failed" ? outcome.error.message : undefined,
+          question,
         }),
         { activeTurnBehavior: "queue", sourceAgentId: agent.id },
       );
