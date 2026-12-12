@@ -12,10 +12,12 @@
     "index.server.tsx",
     "client/",
     "server/",
-    "shared/"
+    "shared/",
+    "!**/*.test.ts"
   ],
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "test": "node --test --disable-warning=MODULE_TYPELESS_PACKAGE_JSON \"shared/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.test.json"
   },
   "devDependencies": {
     "@getpaseo/plugin": "0.20.3",
