@@ -35,6 +35,19 @@ export function roleOf(agent: {
   return role === "coordinator" || role === "thread" ? role : null;
 }
 
+/**
+ * The metadata patch for the "Project coordinator" toggle in a new agent's composer. Paseo stores
+ * a draft's metadata on the agent it creates, so the agent opens as a coordinator from its first
+ * message. Turning it off removes the role and any name. A thread's role is never touched.
+ */
+export function coordinatorDraftPatch(
+  metadata: Readonly<Record<string, unknown>>,
+  enabled: boolean,
+): Record<string, string | null> | null {
+  if (metadata[KEY.role] === "thread") return null;
+  return enabled ? { [KEY.role]: "coordinator" } : { [KEY.role]: null, [KEY.name]: null };
+}
+
 /** Label set at creation on every thread, so the daemon can filter by coordinator. */
 export const THREAD_LABEL = "projects.coordinator";
 

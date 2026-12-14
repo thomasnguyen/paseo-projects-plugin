@@ -3,11 +3,12 @@ import {
   type PluginComposerPillItemProps,
   useAgent,
   useAgents,
+  useComposer,
   useWorkspaceLayout,
 } from "@getpaseo/plugin/client";
-import { ComposerPill } from "@getpaseo/plugin/client/ui";
+import { ComposerPill, Toggle } from "@getpaseo/plugin/client/ui";
 import { z } from "zod";
-import { KEY, THREAD_LABEL, roleOf } from "./shared/project";
+import { KEY, THREAD_LABEL, coordinatorDraftPatch, roleOf } from "./shared/project";
 import { PANEL_ID, makeCoordinator, openThreadsPanel } from "./client/actions";
 import { ThreadsPanel, groupOf } from "./client/ThreadsPanel";
 import { registerThreadReportCards } from "./client/ThreadReportCard";
@@ -21,6 +22,30 @@ function ThreadsPill({ workspaceId, agentId }: PluginComposerPillItemProps) {
   if (!isCoordinator) return null;
   const label = waiting > 0 ? `Threads · ${waiting} waiting` : `Threads · ${threads.length}`;
   return <ComposerPill icon="ListTodo" label={label} title="Open the Threads panel" onPress={() => openThreadsPanel(layout, agentId)} />;
+}
+
+/**
+ * In a new agent's composer (a draft, or the New workspace screen): makes the agent a coordinator
+ * when it is created. `/project` cannot do this, because Paseo only offers agent commands once the
+ * agent exists; typed into a draft, `/project` is sent to the model as the first message.
+ * Running agents use `/project` or the Command Center instead, so the toggle hides there.
+ */
+function CoordinatorToggle() {
+  const composer = useComposer();
+  if (composer.context === "agent") return null;
+  const metadata = composer.agent.metadata;
+  if (metadata[KEY.role] === "thread") return null;
+  return (
+    <Toggle
+      title="Project coordinator"
+      icon="Network"
+      value={metadata[KEY.role] === "coordinator"}
+      onValueChange={async ({ value }) => {
+        const patch = coordinatorDraftPatch(metadata, value);
+        if (patch) await composer.setMetadata(patch);
+      }}
+    />
+  );
 }
 
 export default function contribute(client: PluginClientContext) {
@@ -93,6 +118,10 @@ export default function contribute(client: PluginClientContext) {
       },
     }),
   );
+
+  if (client.addComposerItem) {
+    cleanups.push(client.addComposerItem({ id: "coordinator", Component: CoordinatorToggle }));
+  }
 
   if (client.addComposerPillItem) {
     cleanups.push(client.addComposerPillItem({ id: "threads", title: "Threads", Component: ThreadsPill }));

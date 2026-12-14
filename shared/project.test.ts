@@ -3,7 +3,7 @@
 // a plugin bundle, and its `node:` imports never meet the client import rules.
 import { describe, test } from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_RESOLVE_MS, QUESTION_SCAN_CHARS, detectQuestion, sentences, summarize, threadGroup, type ThreadStateInput } from "./project.ts";
+import { AUTO_RESOLVE_MS, KEY, QUESTION_SCAN_CHARS, coordinatorDraftPatch, detectQuestion, sentences, summarize, threadGroup, type ThreadStateInput } from "./project.ts";
 import { formatReport, parseReport, stripMarkdown } from "./report.ts";
 
 const FENCE = "```";
@@ -473,4 +473,23 @@ describe("performance: adversarial 200 KB inputs", () => {
       for (const [fn, ms] of Object.entries(times)) assert.ok(ms < LIMIT_MS, `${fn} took ${ms.toFixed(1)} ms`);
     });
   }
+});
+
+describe("coordinatorDraftPatch", () => {
+  test("on: sets the coordinator role", () => {
+    assert.deepEqual(coordinatorDraftPatch({}, true), { [KEY.role]: "coordinator" });
+  });
+  test("on: keeps a name set earlier (the patch only replaces the role)", () => {
+    assert.deepEqual(coordinatorDraftPatch({ [KEY.name]: "Site" }, true), { [KEY.role]: "coordinator" });
+  });
+  test("off: removes the role and the name", () => {
+    assert.deepEqual(coordinatorDraftPatch({ [KEY.role]: "coordinator", [KEY.name]: "Site" }, false), {
+      [KEY.role]: null,
+      [KEY.name]: null,
+    });
+  });
+  test("never touches a thread", () => {
+    assert.equal(coordinatorDraftPatch({ [KEY.role]: "thread" }, true), null);
+    assert.equal(coordinatorDraftPatch({ [KEY.role]: "thread" }, false), null);
+  });
 });
