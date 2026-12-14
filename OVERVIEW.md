@@ -2,7 +2,9 @@ Projects turns one agent into a coordinator that hands work to threads. Each thr
 
 ## How it works
 
-- Type `/project [name]` in an agent's composer, or run "Make this agent a project coordinator" from the Command Center. From the terminal, start an agent with the label `projects.role=coordinator`.
+- For a new agent, turn on the "Project coordinator" control in its composer before you send the first message. The agent is created as a coordinator.
+- For an agent that already exists, type `/project [name]` in its composer, or run "Make this agent a project coordinator" from the Command Center. Paseo only offers `/project` once the agent exists. Typed into a new agent's first message, it goes to the model as plain text.
+- From the terminal, start an agent with the label `projects.role=coordinator`.
 - The coordinator gets five tools: `start_thread`, `list_threads`, `read_thread`, `message_thread` and `resolve_thread`.
 - Each thread uses the coordinator's provider, model and permission mode.
 - When a thread finishes a turn, the plugin saves the first line of its reply as the summary shown in the panel. It then queues the reply to the coordinator, so it never interrupts a running turn.
