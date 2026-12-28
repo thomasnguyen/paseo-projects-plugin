@@ -10,14 +10,15 @@ import { ComposerPill, Toggle } from "@getpaseo/plugin/client/ui";
 import { z } from "zod";
 import { KEY, THREAD_LABEL, coordinatorDraftPatch, roleOf } from "./shared/project";
 import { PANEL_ID, makeCoordinator, openThreadsPanel } from "./client/actions";
-import { ThreadsPanel, groupOf } from "./client/ThreadsPanel";
+import { ThreadsPanel, coordinatorQuestion, groupOf } from "./client/ThreadsPanel";
 import { registerThreadReportCards } from "./client/ThreadReportCard";
 
 /** On a coordinator's composer: "Threads" with how many are waiting on you. Opens the panel. */
 function ThreadsPill({ workspaceId, agentId }: PluginComposerPillItemProps) {
   const isCoordinator = useAgent(agentId, (a) => roleOf(a) === "coordinator");
   const threads = useAgents({ where: (a) => a.labels[THREAD_LABEL] === agentId });
-  const waiting = useAgents({ where: (a) => a.labels[THREAD_LABEL] === agentId && groupOf(a) === "waiting" }).length;
+  const asks = useAgent(agentId, (a) => coordinatorQuestion(a) !== null) ? 1 : 0;
+  const waiting = useAgents({ where: (a) => a.labels[THREAD_LABEL] === agentId && groupOf(a) === "waiting" }).length + asks;
   const layout = useWorkspaceLayout(workspaceId);
   if (!isCoordinator) return null;
   const label = waiting > 0 ? `Threads · ${waiting} waiting` : `Threads · ${threads.length}`;

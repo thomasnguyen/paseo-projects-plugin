@@ -19,8 +19,13 @@ export const KEY = {
   reportedAt: "projects.reportedAt",
   /** Thread: when it was marked resolved, or absent. */
   resolvedAt: "projects.resolvedAt",
-  /** Thread: the question its latest reply asks the user, or absent. Set after each turn. */
+  /**
+   * The question the agent's latest reply asks the user, or absent. Set after each turn. On a
+   * thread, any question counts; on a coordinator, only a `Question for you:` line does.
+   */
   question: "projects.question",
+  /** Coordinator: made a coordinator mid-turn, so it still needs a reload to get its tools. */
+  pendingReload: "projects.pendingReload",
 } as const;
 
 /**
@@ -80,7 +85,8 @@ export interface ThreadStateInput {
  * Same buckets as Claude Projects: waiting on you, working, idle, resolved.
  * A blocked thread (error, permission prompt) is always waiting. A thread whose latest reply asks
  * the user something is waiting only while it sits idle: a new turn moves it to working, and
- * resolving it, by hand or after a week without activity, moves it to resolved.
+ * resolving it by hand moves it to resolved. A week without activity resolves a thread only when
+ * it asks nothing, so a question is never put away unanswered.
  */
 export function threadGroup(input: ThreadStateInput, now = Date.now()): ThreadGroup {
   if (input.status === "error") return "waiting";
@@ -91,9 +97,10 @@ export function threadGroup(input: ThreadStateInput, now = Date.now()): ThreadGr
     return "working";
   }
   if (typeof input.resolvedAt === "string") return "resolved";
+  // An open question outlives the week: it leaves "Waiting on you" only when answered or resolved.
+  if (typeof input.question === "string" && input.question.trim()) return "waiting";
   const last = Date.parse(input.lastActivityAt);
   if (Number.isFinite(last) && now - last > AUTO_RESOLVE_MS) return "resolved";
-  if (typeof input.question === "string" && input.question.trim()) return "waiting";
   return "idle";
 }
 
@@ -413,16 +420,20 @@ function trimTrailingEmoji(text: string): string {
  * 2. Otherwise, a last paragraph that ends with "?" or "？". Code, quotes, headings, tables and HTML
  *    comments don't count, and neither does a URL that ends in "?".
  * Deliberately conservative: a thread wrongly shown as waiting is worse than one that is missed.
+ * With `markerOnly`, only signal 1 counts: a coordinator ends many replies with "?" while it
+ * relays a thread's question, and that question is already listed under the thread.
  *
  * Only the last QUESTION_SCAN_CHARS characters are read (code fences above them are tracked), so a
  * huge reply costs no more than a long one. Both signals only look at the last paragraph and the
  * options under the marker, so the cap only matters when those alone are longer than that.
  */
-export function detectQuestion(text: string, max = 200): string | null {
+export function detectQuestion(text: string, max = 200, options: { markerOnly?: boolean } = {}): string | null {
   const tail = tailOf(text);
   const lines = blocks(tail.text, tail.fence);
   const clip = (q: string) => (q.length > max ? `${q.slice(0, max - 1).trimEnd()}…` : q);
-  return markerQuestion(lines, clip) ?? fallbackQuestion(lines, clip);
+  const marked = markerQuestion(lines, clip);
+  if (options.markerOnly) return marked ?? null;
+  return marked ?? fallbackQuestion(lines, clip);
 }
 
 /** Signal 1. Returns undefined when there is no valid marker, so the fallback runs. */

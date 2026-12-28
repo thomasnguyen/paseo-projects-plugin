@@ -51,6 +51,12 @@ export function groupOf(agent: PluginAgentSnapshot): ThreadGroup {
   });
 }
 
+/** What the coordinator itself is waiting on the user for, while it sits idle. */
+export function coordinatorQuestion(agent: PluginAgentSnapshot): string | null {
+  if (agent.status === "running" || agent.status === "initializing") return null;
+  return str(agent.metadata[KEY.question]);
+}
+
 export function ThreadsPanel(props: PluginWorkspacePanelProps<ThreadsPanelParams>) {
   const { theme, layout, workspaceId, params, tab } = props;
   const { setTitle, setState } = tab;
@@ -118,6 +124,7 @@ export function ThreadsPanel(props: PluginWorkspacePanelProps<ThreadsPanelParams
         <ThreadList
           theme={theme}
           pad={pad}
+          workspaceId={workspaceId}
           coordinatorId={coordinatorRef.id}
           collapsed={state.collapsed ?? ["resolved"]}
           onCollapsed={(collapsed) => update({ collapsed })}
@@ -142,9 +149,11 @@ function Header(props: {
 }) {
   const { theme, pad, coordinatorRef, view } = props;
   const layout = useWorkspaceLayout(props.workspaceId);
-  const waiting = useAgents({
-    where: (a) => a.labels[THREAD_LABEL] === coordinatorRef.id && groupOf(a) === "waiting",
-  }).length;
+  const asks = useAgent(coordinatorRef, (a) => coordinatorQuestion(a) !== null) ? 1 : 0;
+  const waiting =
+    useAgents({
+      where: (a) => a.labels[THREAD_LABEL] === coordinatorRef.id && groupOf(a) === "waiting",
+    }).length + asks;
   const tabStyle = (active: boolean) => ({
     flexDirection: "row" as const,
     alignItems: "center" as const,
@@ -234,12 +243,15 @@ function ProjectChip(props: { theme: PluginTheme; agentRef: AgentRef; active: bo
 function ThreadList(props: {
   theme: PluginTheme;
   pad: number;
+  workspaceId: string;
   coordinatorId: string;
   collapsed: ThreadGroup[];
   onCollapsed(collapsed: ThreadGroup[]): void;
   onOpen(threadId: string): void;
 }) {
   const { theme, pad, coordinatorId } = props;
+  const layout = useWorkspaceLayout(props.workspaceId);
+  const asked = useAgent(coordinatorId, (a) => coordinatorQuestion(a));
   const [search, setSearch] = useState("");
   const needle = search.trim().toLowerCase();
   const groups = useAgents({
@@ -255,7 +267,9 @@ function ThreadList(props: {
   const ordered = GROUP_ORDER.map((key) => ({ key, items: groups.find((g) => g.key === key)?.items ?? [] })).filter(
     (g) => g.items.length > 0,
   );
-  const total = ordered.reduce((n, g) => n + g.items.length, 0);
+  const coordinatorAsks = asked && (!needle || asked.toLowerCase().includes(needle)) ? asked : null;
+  const total = ordered.reduce((n, g) => n + g.items.length, 0) + (coordinatorAsks ? 1 : 0);
+  const waitingShown = ordered.some((g) => g.key === "waiting");
 
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
@@ -292,8 +306,17 @@ function ThreadList(props: {
               : "No threads yet. Ask the coordinator for something that takes a while, or several things at once, and it will start threads here."}
           </Text>
         ) : null}
+        {coordinatorAsks && !waitingShown ? (
+          <View style={{ marginTop: 10 }}>
+            <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13, paddingHorizontal: pad, paddingVertical: 6 }}>
+              {GROUP_TITLE.waiting} · 1
+            </Text>
+            <CoordinatorAsksRow theme={theme} pad={pad} question={coordinatorAsks} onOpen={() => layout.open({ panelId: "paseo/agent", params: { agentId: coordinatorId } })} />
+          </View>
+        ) : null}
         {ordered.map((group) => {
           const isCollapsed = props.collapsed.includes(group.key);
+          const extra = group.key === "waiting" && coordinatorAsks ? 1 : 0;
           return (
             <View key={group.key} style={{ marginTop: 10 }}>
               <Pressable
@@ -307,7 +330,7 @@ function ThreadList(props: {
                 style={{ flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: pad, paddingVertical: 6 }}
               >
                 <Text style={{ color: theme.colors.foregroundMuted, fontSize: 13 }}>
-                  {GROUP_TITLE[group.key]} · {group.items.length}
+                  {GROUP_TITLE[group.key]} · {group.items.length + extra}
                 </Text>
                 <Icon
                   name={isCollapsed ? "ChevronRight" : "ChevronDown"}
@@ -315,6 +338,9 @@ function ThreadList(props: {
                   color={theme.colors.foregroundMuted}
                 />
               </Pressable>
+              {extra && !isCollapsed ? (
+                <CoordinatorAsksRow theme={theme} pad={pad} question={coordinatorAsks ?? ""} onOpen={() => layout.open({ panelId: "paseo/agent", params: { agentId: coordinatorId } })} />
+              ) : null}
               {isCollapsed
                 ? null
                 : group.items.map((ref) => (
@@ -325,6 +351,42 @@ function ThreadList(props: {
         })}
       </ScrollView>
     </View>
+  );
+}
+
+/** The coordinator's own open question, first under "Waiting on you". Opens the coordinator chat. */
+function CoordinatorAsksRow(props: { theme: PluginTheme; pad: number; question: string; onOpen(): void }) {
+  const { theme, pad } = props;
+  const [hover, setHover] = useState(false);
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`The coordinator asks: ${props.question}. Open the coordinator chat`}
+      onPress={props.onOpen}
+      onHoverIn={() => setHover(true)}
+      onHoverOut={() => setHover(false)}
+      style={{
+        flexDirection: "row",
+        gap: 10,
+        paddingHorizontal: pad,
+        paddingVertical: 10,
+        marginHorizontal: 4,
+        borderRadius: 10,
+        backgroundColor: hover ? theme.colors.surface1 : "transparent",
+      }}
+    >
+      <View style={{ paddingTop: 2 }}>
+        <ThreadStatusIcon group="waiting" />
+      </View>
+      <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+        <Text numberOfLines={1} style={{ color: theme.colors.foreground, fontSize: 14, fontWeight: "500" }}>
+          Coordinator
+        </Text>
+        <Text numberOfLines={2} style={{ color: theme.colors.foregroundMuted, fontSize: 13, lineHeight: 18 }}>
+          {props.question}
+        </Text>
+      </View>
+    </Pressable>
   );
 }
 
@@ -499,7 +561,7 @@ function NoProject({ theme, layout, workspaceId }: PluginWorkspacePanelProps<Thr
               toast.show(
                 reloaded
                   ? "Coordinator ready. Ask it for work and it will start threads."
-                  : "Saved. The thread tools attach once this agent's current turn ends and it is reloaded.",
+                  : "Saved. The thread tools attach when this agent's current turn ends.",
                 { variant: "success" },
               );
             } catch (error) {

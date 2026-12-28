@@ -1,6 +1,7 @@
 import { defineAgentTool, type AgentToolContext } from "@getpaseo/plugin/server";
 import { z } from "zod";
 import { KEY, THREAD_LABEL, summarize, threadGroup } from "../shared/project";
+import { type TurnItem, formatBrief } from "../shared/relay";
 
 type Paseo = AgentToolContext["paseo"];
 type Metadata = Record<string, unknown>;
@@ -9,13 +10,13 @@ function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
 }
 
-/** Text of the agent's final reply in its latest turn (or the given turn). */
-export async function latestReply(paseo: Paseo, agentId: string, turnId?: string | null): Promise<string> {
+/** The agent's latest turn (or the given turn): its final reply, and the items that say who prompted it. */
+export async function latestTurn(paseo: Paseo, agentId: string, turnId?: string | null): Promise<{ reply: string; items: TurnItem[] }> {
   const page = await paseo.agents.ref(agentId).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true });
   const entries = (page.entries as Array<{ turnId?: string | null; item: unknown }>).filter(
     (entry) => turnId === undefined || entry.turnId === turnId,
   );
-  const items = entries.map((entry) => entry.item as { type?: string; text?: unknown });
+  const items = entries.map((entry) => entry.item as TurnItem);
   // Keep the trailing run of assistant text: the reply after the last tool call.
   const tail: string[] = [];
   for (let i = items.length - 1; i >= 0; i--) {
@@ -24,11 +25,17 @@ export async function latestReply(paseo: Paseo, agentId: string, turnId?: string
     else if (item.type === "reasoning") continue;
     else if (tail.length > 0) break;
   }
-  if (tail.length > 0) return tail.join("");
-  return items
+  if (tail.length > 0) return { reply: tail.join(""), items };
+  const reply = items
     .filter((item) => item.type === "assistant_message" && typeof item.text === "string")
     .map((item) => item.text as string)
     .join("");
+  return { reply, items };
+}
+
+/** Text of the agent's final reply in its latest turn (or the given turn). */
+export async function latestReply(paseo: Paseo, agentId: string, turnId?: string | null): Promise<string> {
+  return (await latestTurn(paseo, agentId, turnId)).reply;
 }
 
 async function snapshot(paseo: Paseo, agentId: string) {
@@ -58,7 +65,8 @@ function describe(agent: Awaited<ReturnType<typeof listThreads>>[number]) {
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
     backgroundWorkCount: 0,
-    lastActivityAt: agent.updatedAt,
+    // The panel groups by lastActivityAt; updatedAt also moves when this plugin writes metadata.
+    lastActivityAt: (agent as { lastActivityAt?: string }).lastActivityAt ?? agent.updatedAt,
     resolvedAt: metadata[KEY.resolvedAt],
     question: metadata[KEY.question],
   });
@@ -68,7 +76,7 @@ function describe(agent: Awaited<ReturnType<typeof listThreads>>[number]) {
     title: agent.title,
     state: { waiting: "waiting on user", working: "working", idle: "idle", resolved: "resolved" }[group],
     summary: question ? `Asks: ${question}` : str(metadata[KEY.summary]),
-    last_activity: agent.updatedAt,
+    last_activity: (agent as { lastActivityAt?: string }).lastActivityAt ?? agent.updatedAt,
   };
 }
 
@@ -77,20 +85,38 @@ export function coordinatorTools() {
     name: "start_thread",
     title: "Start thread",
     description:
-      "Start a new thread: a separate agent in this workspace that works on one task and reports back here when it finishes each turn. The task must be self-contained; the thread cannot see this conversation.",
+      "Start a new thread: a separate agent in this workspace that works on one task and reports back here when it finishes each turn. The thread cannot see this conversation; the brief fields are all it knows, so make them complete.",
     input: z.object({
       title: z.string().min(1).max(80).describe("Short title, under 50 characters, shown in the Threads panel"),
-      task: z.string().min(1).describe("Complete instructions for the thread"),
+      goal: z.string().min(1).describe("The one outcome wanted, in a sentence or two"),
+      background: z
+        .string()
+        .optional()
+        .describe("What the thread needs and cannot see: absolute paths, branches, decisions the user already made, what was tried"),
+      done_when: z.string().min(1).describe("How the thread can tell it is finished: the check that must pass or the thing that must exist"),
+      dont_touch: z
+        .string()
+        .optional()
+        .describe("What to leave alone, and what needs the user's say first (paid calls, pushing, deploying, anything public)"),
+      report: z.string().optional().describe("What you need in its final reply besides outcome, changes and checks"),
+      model: z
+        .string()
+        .optional()
+        .describe('Model for this thread as "provider/model", as Paseo\'s model picker names it. Omit to use your own model.'),
     }),
-    async execute({ title, task }, { agent, paseo }) {
+    async execute({ title, model, ...brief }, { agent, paseo }) {
       const coordinator = await snapshot(paseo, agent.id);
       if (!coordinator) throw new Error("Could not read this coordinator's settings.");
-      const provider = coordinator.model ? `${coordinator.provider}/${coordinator.model}` : coordinator.provider;
+      const own = coordinator.model ? `${coordinator.provider}/${coordinator.model}` : coordinator.provider;
+      const provider = model?.trim() || own;
+      // A mode belongs to its provider and a thinking option to its model, so only matching ones carry over.
+      const sameProvider = provider.split("/")[0] === coordinator.provider;
+      const task = formatBrief(brief);
       const options = {
         config: {
           provider,
-          ...(coordinator.currentModeId ? { modeId: coordinator.currentModeId } : {}),
-          ...(coordinator.thinkingOptionId ? { thinkingOptionId: coordinator.thinkingOptionId } : {}),
+          ...(sameProvider && coordinator.currentModeId ? { modeId: coordinator.currentModeId } : {}),
+          ...(provider === own && coordinator.thinkingOptionId ? { thinkingOptionId: coordinator.thinkingOptionId } : {}),
         },
         title,
         prompt: task,
@@ -105,7 +131,7 @@ export function coordinatorTools() {
         ? await paseo.workspaces.ref(agent.workspaceId).agents.create(options)
         : await paseo.agents.create({ ...options, cwd: agent.cwd });
       return {
-        text: `Started thread "${title}" (thread_id ${thread.id}). It will report back here when it finishes a turn.`,
+        text: `Started thread "${title}" (thread_id ${thread.id}) on ${provider}. It will report back here when it finishes a turn.`,
         structuredContent: { thread_id: thread.id },
       };
     },
@@ -131,7 +157,7 @@ export function coordinatorTools() {
   const readThread = defineAgentTool({
     name: "read_thread",
     title: "Read thread",
-    description: "Read a thread's original task, state, and its latest reply in full.",
+    description: "Read a thread's brief, state, and its latest reply in full.",
     input: z.object({ thread_id: z.string() }),
     async execute({ thread_id }, { agent, paseo }) {
       const thread = await ownThread(paseo, agent.id, thread_id);
@@ -142,7 +168,9 @@ export function coordinatorTools() {
         text: [
           `Title: ${info.title ?? "(untitled)"}`,
           `State: ${info.state}`,
-          `Task: ${str(metadata[KEY.task]) ?? "(unknown)"}`,
+          "",
+          "Brief:",
+          str(metadata[KEY.task]) ?? "(unknown)",
           "",
           "Latest reply:",
           reply.trim() || "(no reply yet)",
