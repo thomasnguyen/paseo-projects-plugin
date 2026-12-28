@@ -54,7 +54,7 @@ export function ContextTab(props: { theme: PluginTheme; pad: number; workspaceId
       toast.show(
         reloaded
           ? "Saved. The coordinator has the new instructions; threads get them when they next start."
-          : "Saved. The coordinator picks them up after its current turn when it is reloaded.",
+          : "Saved. The coordinator picks them up when its current turn ends.",
         { variant: "success" },
       );
     } catch (error) {

@@ -1,8 +1,9 @@
 import { execCommand, type PluginServerContext } from "@getpaseo/plugin/server";
 import { coordinatorPrompt, reportMessage, threadPrompt } from "./server/prompts";
-import { coordinatorTools, latestReply, threadSummary } from "./server/threads";
+import { coordinatorTools, latestTurn, threadSummary } from "./server/threads";
 import { logError } from "./server/log";
 import { KEY, changedFilesRpc, detectQuestion, roleOf } from "./shared/project";
+import { reportMode, turnSource } from "./shared/relay";
 
 function str(value: unknown): string | null {
   return typeof value === "string" && value.trim() ? value : null;
@@ -15,6 +16,14 @@ export default function contribute(server: PluginServerContext) {
   server.addHook("agent.open.before", async ({ request }, { paseo }) => {
     const role = roleOf(request);
     if (role === "coordinator") {
+      // A coordinator started with a `projects.role` label has no role in its metadata, and the
+      // turn hooks only see metadata. Copy it over; not awaited, since a write waits for this open.
+      if (request.metadata[KEY.role] !== "coordinator") {
+        void paseo.agents
+          .ref(request.agentId)
+          .setMetadata({ [KEY.role]: "coordinator" })
+          .catch((error) => logError("could not store coordinator role", request.agentId, error));
+      }
       return {
         ...request,
         tools: [...request.tools, ...tools],
@@ -46,8 +55,42 @@ export default function contribute(server: PluginServerContext) {
     return undefined;
   });
 
+  // When a coordinator ends a turn: store the question its reply asks the user, so the Threads
+  // panel lists it under "Waiting on you", and finish a `/project` that ran while it was busy.
+  server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
+    if (agent.metadata[KEY.role] !== "coordinator") return;
+    const handle = paseo.agents.ref(agent.id);
+    try {
+      if (outcome.kind === "completed") {
+        const turn = await latestTurn(paseo, agent.id, turnId);
+        // Only a `Question for you:` line counts: a coordinator that relays a thread's question also
+        // ends with "?", and that question is already listed under the thread.
+        const asked = detectQuestion(turn.reply, 200, { markerOnly: true });
+        // The user's message answers the open question. A turn a thread report started does not, so
+        // a reply to one that asks nothing leaves the question open.
+        const userSpoke = turn.items.some((item) => item.type === "user_message");
+        const previous = str(agent.metadata[KEY.question]);
+        const question = asked ?? (userSpoke ? null : previous);
+        if (question !== previous) await handle.setMetadata({ [KEY.question]: question });
+      }
+    } catch (error) {
+      logError("could not store coordinator question", agent.id, error);
+    }
+    if (agent.metadata[KEY.pendingReload] !== true) return;
+    try {
+      // A reload interrupts a running turn, so wait for a turn end with nothing queued behind it.
+      const current = (await handle.refresh())?.agent;
+      if (!current || current.status === "running" || current.status === "initializing") return;
+      await handle.setMetadata({ [KEY.pendingReload]: null });
+      await handle.reload();
+    } catch (error) {
+      logError("could not reload coordinator", agent.id, error);
+    }
+  });
+
   // When a thread ends a turn: store its one-line summary and any question it asks the user, and
-  // report its reply to the coordinator. A canceled turn only drops the earlier question.
+  // report its reply to the coordinator. How much is reported depends on who started the turn and
+  // whether it says anything new (shared/relay.ts). A canceled turn only drops the earlier question.
   server.addHook("agent.turn.after", async ({ agent, turnId, outcome }, { paseo }) => {
     if (agent.metadata[KEY.role] !== "thread") return;
     if (outcome.kind === "canceled") {
@@ -58,18 +101,25 @@ export default function contribute(server: PluginServerContext) {
     }
     const coordinatorId = str(agent.metadata[KEY.coordinatorId]);
     try {
-      const text = outcome.kind === "completed" ? await latestReply(paseo, agent.id, turnId) : "";
+      const turn = outcome.kind === "completed" ? await latestTurn(paseo, agent.id, turnId) : { reply: "", items: [] };
+      const text = turn.reply;
       const summary = outcome.kind === "completed" ? threadSummary(text) : `Failed: ${outcome.error.message}`;
       // Detected once, on the full reply: the panel stores it and the report header carries it, so
       // the Threads panel and the coordinator's card always agree.
       const question = outcome.kind === "completed" ? detectQuestion(text) : null;
+      const mode = reportMode({
+        outcome: outcome.kind,
+        source: turnSource(turn.items, coordinatorId, str(agent.metadata[KEY.task])),
+        question,
+        previousQuestion: str(agent.metadata[KEY.question]),
+      });
       await paseo.agents.ref(agent.id).setMetadata({
         [KEY.summary]: summary || null,
         [KEY.question]: question,
         [KEY.reportedAt]: new Date().toISOString(),
         [KEY.resolvedAt]: null,
       });
-      if (!coordinatorId) return;
+      if (!coordinatorId || mode === "skip") return;
       await paseo.agents.ref(coordinatorId).send(
         reportMessage({
           title: agent.title,
@@ -78,6 +128,7 @@ export default function contribute(server: PluginServerContext) {
           text,
           error: outcome.kind === "failed" ? outcome.error.message : undefined,
           question,
+          mode,
         }),
         { activeTurnBehavior: "queue", sourceAgentId: agent.id },
       );

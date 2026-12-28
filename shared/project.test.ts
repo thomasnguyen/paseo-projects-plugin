@@ -148,7 +148,7 @@ describe("threadGroup", () => {
     ["idle with question -> waiting", { question: "Which one?" }, "waiting"],
     ["question + new turn running -> working", { question: "Which one?", status: "running" }, "working"],
     ["question + resolved -> resolved", { question: "Which one?", resolvedAt: ago(0) }, "resolved"],
-    ["question + 8 days idle -> resolved", { question: "Which one?", lastActivityAt: ago(8 * 864e5) }, "resolved"],
+    ["question + 8 days idle -> still waiting", { question: "Which one?", lastActivityAt: ago(8 * 864e5) }, "waiting"],
     ["finished unread, no question -> idle", { requiresAttention: true, attentionReason: "finished" }, "idle"],
     ["permission prompt -> waiting", { status: "running", requiresAttention: true, attentionReason: "permission" }, "waiting"],
     // Edge cases.

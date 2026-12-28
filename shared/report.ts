@@ -18,6 +18,8 @@ export const REPORT_PREFIX = "[Thread update] ";
 export const QUESTION_PREFIX = "[Question] ";
 /** Longest reply body sent to the coordinator; read_thread has the rest. */
 export const REPORT_BODY_MAX = 6000;
+/** Ends the body of a brief report, sent when the user spoke to the thread directly. */
+export const BRIEF_NOTE = "(The user spoke to this thread directly and has read its reply. No summary is needed; call read_thread for the full text.)";
 
 export type ReportState = "finished" | "failed" | "asks";
 
@@ -70,12 +72,18 @@ export function formatReport(input: {
   error?: string;
   /** detectQuestion(text), when the caller already has it. Computed here when undefined. */
   question?: string | null;
+  /** "brief" sends the reply's first line only. Failures are always sent in full. */
+  mode?: "full" | "brief";
 }): string {
   const question = input.outcome === "completed" ? (input.question !== undefined ? input.question : detectQuestion(input.text)) : null;
   const state: ReportState = input.outcome === "failed" ? "failed" : question ? "asks" : "finished";
   let head = `[Thread update] ${quoteTitle(input.title ?? input.threadId)} (thread_id ${input.threadId}) ${VERB[state]}.`;
   if (question) head += `\n${QUESTION_PREFIX}${oneLine(question)}`;
-  const body = input.outcome === "failed" ? `Error: ${input.error ?? "unknown"}` : input.text.trim() || "(no reply text)";
+  let body = input.outcome === "failed" ? `Error: ${input.error ?? "unknown"}` : input.text.trim() || "(no reply text)";
+  if (input.mode === "brief" && input.outcome === "completed") {
+    const first = headline(input.text)?.text;
+    body = first ? `${first}\n\n${BRIEF_NOTE}` : BRIEF_NOTE;
+  }
   const max = REPORT_BODY_MAX;
   return `${head}\n\n${body.length > max ? `${body.slice(0, max)}\n…(truncated; call read_thread for the rest)` : body}`;
 }
